@@ -1,0 +1,77 @@
+name: API - build and deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - "tests/**"
+      - ".github/workflows/api.yml"
+  workflow_dispatch:
+
+# Needed for OIDC: id-token lets this run request a short-lived Azure token from GitHub.
+# contents: read lets it check out the code.
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  APP_NAME: app-tracker-api-tony01
+
+jobs:
+  # Job 1: build and test on a clean machine. No Azure access here.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore JobTracker.slnx
+
+      - name: Build
+        run: dotnet build JobTracker.slnx --no-restore -c Release
+
+      - name: Test
+        run: dotnet test JobTracker.slnx --no-build -c Release
+
+      - name: Publish
+        run: dotnet publish api/JobTracker.Api.csproj -c Release -o publish --no-restore
+
+      - name: Upload publish folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-publish
+          path: publish
+          if-no-files-found: error
+
+  # Job 2: deploy. Runs only after build succeeds, and only in the "production" environment.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Download publish folder
+        uses: actions/download-artifact@v4
+        with:
+          name: api-publish
+          path: publish
+
+      # Exchanges GitHub's OIDC token for an Azure login. No client secret is stored.
+      - name: Log in to Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy to App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.APP_NAME }}
+          package: publish

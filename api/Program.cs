@@ -23,11 +23,14 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();          // serves /openapi/v1.json
-    app.MapScalarApiReference(); // interactive UI at /scalar/v1
-}
+// Scalar and the OpenAPI document are on in every environment for now.
+// TODO: restrict to Development before real users arrive (see README "Known gaps").
+app.MapOpenApi();            // serves /openapi/v1.json
+app.MapScalarApiReference(); // interactive UI at /scalar/v1
+
+// Health check for App Service and for humans. It only returns 200 and does not touch the database,
+// so it stays up even when SQL is paused or unreachable.
+app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
 
 app.UseHttpsRedirection();
 app.UseAuthorization();
