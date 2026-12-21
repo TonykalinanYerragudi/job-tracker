@@ -10,8 +10,8 @@ var connectionString = builder.Configuration.GetConnectionString("Default")
     ?? throw new InvalidOperationException("Missing connection string 'Default'.");
 
 builder.Services.AddDbContext<AppDbContext>(options =>
-    // Provider call: today SQLite. Next step, swap this one line for UseSqlServer(connectionString).
-    options.UseSqlite(connectionString));
+    // Provider call: Azure SQL (SQL Server engine). Auth details live in the connection string.
+    options.UseSqlServer(connectionString));
 
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
