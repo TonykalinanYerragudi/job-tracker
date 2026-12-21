@@ -50,11 +50,10 @@ jobs:
           path: publish
           if-no-files-found: error
 
-  # Job 2: deploy. Runs only after build succeeds, and only in the "production" environment.
+  # Job 2: deploy. Runs only after build succeeds.
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    environment: production
     steps:
       - name: Download publish folder
         uses: actions/download-artifact@v4
