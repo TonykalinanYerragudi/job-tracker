@@ -1,0 +1,70 @@
+<section class="page narrow">
+  <header class="page-header">
+    <h1>{{ isEdit ? 'Edit job' : 'Add job' }}</h1>
+    <a routerLink="/jobs">Back to jobs</a>
+  </header>
+
+  @if (loading()) {
+    <p class="muted">Loading job…</p>
+  } @else if (loadError()) {
+    <div class="alert" role="alert">{{ loadError() }}</div>
+  } @else {
+    <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+      @if (formError()) {
+        <div class="alert" role="alert">{{ formError() }}</div>
+      }
+
+      <label class="field">
+        <span>Company *</span>
+        <input formControlName="company" [attr.maxlength]="limits.companyMax" />
+        @if (fieldError('company'); as message) {
+          <small class="error">{{ message }}</small>
+        }
+      </label>
+
+      <label class="field">
+        <span>Role *</span>
+        <input formControlName="role" [attr.maxlength]="limits.roleMax" />
+        @if (fieldError('role'); as message) {
+          <small class="error">{{ message }}</small>
+        }
+      </label>
+
+      <label class="field">
+        <span>Status *</span>
+        <select formControlName="status">
+          @for (status of statuses; track status) {
+            <option [value]="status">{{ status }}</option>
+          }
+        </select>
+        @if (fieldError('status'); as message) {
+          <small class="error">{{ message }}</small>
+        }
+      </label>
+
+      <label class="field">
+        <span>Applied on *</span>
+        <input type="date" formControlName="appliedOn" />
+        @if (fieldError('appliedOn'); as message) {
+          <small class="error">{{ message }}</small>
+        }
+      </label>
+
+      <label class="field">
+        <span>Notes</span>
+        <textarea formControlName="notes" rows="4" [attr.maxlength]="limits.notesMax"></textarea>
+        <small class="muted">{{ form.controls.notes.value.length }} / {{ limits.notesMax }}</small>
+        @if (fieldError('notes'); as message) {
+          <small class="error">{{ message }}</small>
+        }
+      </label>
+
+      <div class="form-actions">
+        <button type="submit" class="button primary" [disabled]="saving()">
+          {{ saving() ? 'Saving…' : 'Save' }}
+        </button>
+        <a class="button" routerLink="/jobs">Cancel</a>
+      </div>
+    </form>
+  }
+</section>

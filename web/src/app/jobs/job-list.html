@@ -1,0 +1,64 @@
+<section class="page">
+  <header class="page-header">
+    <h1>Jobs</h1>
+    <a class="button primary" routerLink="/jobs/new">Add job</a>
+  </header>
+
+  <div class="toolbar">
+    <label>
+      Status
+      <select (change)="onFilterChange($event)">
+        <option value="All" [selected]="filter() === 'All'">All</option>
+        @for (status of statuses; track status) {
+          <option [value]="status" [selected]="filter() === status">{{ status }}</option>
+        }
+      </select>
+    </label>
+    <span class="muted">{{ visibleJobs().length }} shown</span>
+  </div>
+
+  @if (error()) {
+    <div class="alert" role="alert">
+      {{ error() }}
+      <button type="button" class="button" (click)="load()">Retry</button>
+    </div>
+  }
+
+  @if (loading()) {
+    <p class="muted">Loading jobs…</p>
+  } @else if (visibleJobs().length === 0) {
+    <p class="muted">
+      @if (jobs().length === 0) {
+        No jobs yet. <a routerLink="/jobs/new">Add your first one</a>.
+      } @else {
+        No jobs with this status.
+      }
+    </p>
+  } @else {
+    <table>
+      <thead>
+        <tr>
+          <th>Company</th>
+          <th>Role</th>
+          <th>Status</th>
+          <th>Applied</th>
+          <th><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (job of visibleJobs(); track job.id) {
+          <tr>
+            <td>{{ job.company }}</td>
+            <td>{{ job.role }}</td>
+            <td><span class="badge" [attr.data-status]="job.status">{{ job.status }}</span></td>
+            <td>{{ job.appliedOn }}</td>
+            <td class="actions">
+              <a class="button" [routerLink]="['/jobs', job.id, 'edit']">Edit</a>
+              <button type="button" class="button danger" (click)="remove(job)">Delete</button>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  }
+</section>

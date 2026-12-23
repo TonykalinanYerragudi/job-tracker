@@ -13,6 +13,15 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     // Provider call: Azure SQL (SQL Server engine). Auth details live in the connection string.
     options.UseSqlServer(connectionString));
 
+// Browser origins allowed to call the API, from config (AllowedOrigins).
+// Dev: http://localhost:4200 (appsettings.Development.json). Production: add the Static Web Apps URL in App Service settings.
+var allowedOrigins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>() ?? [];
+builder.Services.AddCors(options =>
+    options.AddPolicy("Frontend", policy =>
+        policy.WithOrigins(allowedOrigins)
+              .AllowAnyHeader()
+              .AllowAnyMethod()));
+
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
         // Send and receive enums as text ("Applied") instead of numbers (0).
@@ -33,6 +42,7 @@ app.MapScalarApiReference(); // interactive UI at /scalar/v1
 app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
 
 app.UseHttpsRedirection();
+app.UseCors("Frontend");  // must come before controllers and auth
 app.UseAuthorization();
 app.MapControllers();
 
