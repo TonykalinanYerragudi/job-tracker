@@ -1,7 +1,10 @@
 <section class="page">
   <header class="page-header">
-    <h1>Jobs</h1>
-    <a class="button primary" routerLink="/jobs/new">Add job</a>
+    <div>
+      <h1>Jobs</h1>
+      <p class="muted">Track every application from first reply to offer.</p>
+    </div>
+    <a class="button primary" routerLink="/jobs/new">+ Add job</a>
   </header>
 
   <div class="toolbar">
@@ -19,46 +22,49 @@
 
   @if (error()) {
     <div class="alert" role="alert">
-      {{ error() }}
+      <span>{{ error() }}</span>
       <button type="button" class="button" (click)="load()">Retry</button>
     </div>
   }
 
   @if (loading()) {
-    <p class="muted">Loading jobs…</p>
+    <div class="card loading"><p class="muted">Loading jobs…</p></div>
   } @else if (visibleJobs().length === 0) {
-    <p class="muted">
+    <div class="card empty">
       @if (jobs().length === 0) {
-        No jobs yet. <a routerLink="/jobs/new">Add your first one</a>.
+        <p>No applications yet.</p>
+        <a class="button primary" routerLink="/jobs/new">Add your first job</a>
       } @else {
-        No jobs with this status.
+        <p class="muted">No jobs with this status.</p>
       }
-    </p>
+    </div>
   } @else {
-    <table>
-      <thead>
-        <tr>
-          <th>Company</th>
-          <th>Role</th>
-          <th>Status</th>
-          <th>Applied</th>
-          <th><span class="sr-only">Actions</span></th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (job of visibleJobs(); track job.id) {
+    <div class="card table-wrap">
+      <table>
+        <thead>
           <tr>
-            <td>{{ job.company }}</td>
-            <td>{{ job.role }}</td>
-            <td><span class="badge" [attr.data-status]="job.status">{{ job.status }}</span></td>
-            <td>{{ job.appliedOn }}</td>
-            <td class="actions">
-              <a class="button" [routerLink]="['/jobs', job.id, 'edit']">Edit</a>
-              <button type="button" class="button danger" (click)="remove(job)">Delete</button>
-            </td>
+            <th>Company</th>
+            <th>Role</th>
+            <th>Status</th>
+            <th>Applied</th>
+            <th><span class="sr-only">Actions</span></th>
           </tr>
-        }
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          @for (job of visibleJobs(); track job.id) {
+            <tr>
+              <td>{{ job.company }}</td>
+              <td>{{ job.role }}</td>
+              <td><span class="badge" [attr.data-status]="job.status">{{ job.status }}</span></td>
+              <td>{{ job.appliedOn }}</td>
+              <td class="actions">
+                <a class="button" [routerLink]="['/jobs', job.id, 'edit']">Edit</a>
+                <button type="button" class="button danger" (click)="remove(job)">Delete</button>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
   }
 </section>

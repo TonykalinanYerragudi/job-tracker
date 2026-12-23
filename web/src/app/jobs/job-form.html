@@ -1,22 +1,26 @@
 <section class="page narrow">
   <header class="page-header">
-    <h1>{{ isEdit ? 'Edit job' : 'Add job' }}</h1>
-    <a routerLink="/jobs">Back to jobs</a>
+    <div>
+      <h1>{{ isEdit ? 'Edit job' : 'Add job' }}</h1>
+      <p class="muted">{{ isEdit ? 'Update the details of this application.' : 'Record a new application.' }}</p>
+    </div>
+    <a class="button" routerLink="/jobs">← Back to jobs</a>
   </header>
 
   @if (loading()) {
-    <p class="muted">Loading job…</p>
+    <div class="card loading"><p class="muted">Loading job…</p></div>
   } @else if (loadError()) {
     <div class="alert" role="alert">{{ loadError() }}</div>
   } @else {
-    <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+    <form class="card form-card" [formGroup]="form" (ngSubmit)="submit()" novalidate>
       @if (formError()) {
         <div class="alert" role="alert">{{ formError() }}</div>
       }
 
       <label class="field">
         <span>Company *</span>
-        <input formControlName="company" [attr.maxlength]="limits.companyMax" />
+        <input formControlName="company" [attr.maxlength]="limits.companyMax"
+               [attr.aria-invalid]="fieldError('company') ? 'true' : null" />
         @if (fieldError('company'); as message) {
           <small class="error">{{ message }}</small>
         }
@@ -24,7 +28,8 @@
 
       <label class="field">
         <span>Role *</span>
-        <input formControlName="role" [attr.maxlength]="limits.roleMax" />
+        <input formControlName="role" [attr.maxlength]="limits.roleMax"
+               [attr.aria-invalid]="fieldError('role') ? 'true' : null" />
         @if (fieldError('role'); as message) {
           <small class="error">{{ message }}</small>
         }
@@ -32,7 +37,8 @@
 
       <label class="field">
         <span>Status *</span>
-        <select formControlName="status">
+        <select formControlName="status"
+                [attr.aria-invalid]="fieldError('status') ? 'true' : null">
           @for (status of statuses; track status) {
             <option [value]="status">{{ status }}</option>
           }
@@ -44,7 +50,8 @@
 
       <label class="field">
         <span>Applied on *</span>
-        <input type="date" formControlName="appliedOn" />
+        <input type="date" formControlName="appliedOn"
+               [attr.aria-invalid]="fieldError('appliedOn') ? 'true' : null" />
         @if (fieldError('appliedOn'); as message) {
           <small class="error">{{ message }}</small>
         }
@@ -52,7 +59,8 @@
 
       <label class="field">
         <span>Notes</span>
-        <textarea formControlName="notes" rows="4" [attr.maxlength]="limits.notesMax"></textarea>
+        <textarea formControlName="notes" rows="4" [attr.maxlength]="limits.notesMax"
+                  [attr.aria-invalid]="fieldError('notes') ? 'true' : null"></textarea>
         <small class="muted">{{ form.controls.notes.value.length }} / {{ limits.notesMax }}</small>
         @if (fieldError('notes'); as message) {
           <small class="error">{{ message }}</small>
@@ -61,7 +69,7 @@
 
       <div class="form-actions">
         <button type="submit" class="button primary" [disabled]="saving()">
-          {{ saving() ? 'Saving…' : 'Save' }}
+          {{ saving() ? 'Saving…' : 'Save job' }}
         </button>
         <a class="button" routerLink="/jobs">Cancel</a>
       </div>
