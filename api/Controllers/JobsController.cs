@@ -11,7 +11,9 @@ namespace JobTracker.Api.Controllers;
 // [Route] sets the base URL: api/jobs (the [controller] token becomes "jobs").
 [ApiController]
 [Route("api/[controller]")]
-public class JobsController(AppDbContext db) : ControllerBase
+// ILogger<T> writes log lines. The {Placeholders} are named fields: Application Insights stores them
+// as properties, so you can filter on JobId or Company in KQL. Never log Notes (free text, may be private).
+public class JobsController(AppDbContext db, ILogger<JobsController> logger) : ControllerBase
 {
     // GET api/jobs
     [HttpGet]
@@ -53,6 +55,7 @@ public class JobsController(AppDbContext db) : ControllerBase
         db.Jobs.Add(job);
         await db.SaveChangesAsync(ct); // generates the Id
 
+        logger.LogInformation("Created job {JobId} for {Company}", job.Id, job.Company);
         return CreatedAtRoute("GetJob", new { id = job.Id }, JobResponse.From(job));
     }
 
@@ -61,7 +64,11 @@ public class JobsController(AppDbContext db) : ControllerBase
     public async Task<IActionResult> Update(int id, JobRequest request, CancellationToken ct)
     {
         var job = await db.Jobs.FirstOrDefaultAsync(j => j.Id == id, ct); // tracked, so we can change it
-        if (job is null) return NotFound();
+        if (job is null)
+        {
+            logger.LogWarning("Update failed: job {JobId} not found", id);
+            return NotFound();
+        }
 
         job.Company = request.Company;
         job.Role = request.Role;
@@ -71,6 +78,8 @@ public class JobsController(AppDbContext db) : ControllerBase
         job.UpdatedAt = DateTime.UtcNow;
 
         await db.SaveChangesAsync(ct); // EF generates an UPDATE for the changed columns
+
+        logger.LogInformation("Updated job {JobId} for {Company}", job.Id, job.Company);
         return NoContent();
     }
 
@@ -79,10 +88,16 @@ public class JobsController(AppDbContext db) : ControllerBase
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
         var job = await db.Jobs.FirstOrDefaultAsync(j => j.Id == id, ct);
-        if (job is null) return NotFound();
+        if (job is null)
+        {
+            logger.LogWarning("Delete failed: job {JobId} not found", id);
+            return NotFound();
+        }
 
         db.Jobs.Remove(job);
         await db.SaveChangesAsync(ct);
+
+        logger.LogInformation("Deleted job {JobId} for {Company}", job.Id, job.Company);
         return NoContent();
     }
 }

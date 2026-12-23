@@ -6,6 +6,7 @@ using JobTracker.Api.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace JobTracker.Api.Tests;
@@ -27,7 +28,7 @@ public class JobsControllerTests : IDisposable
         _db = new AppDbContext(options);
         _db.Database.EnsureCreated(); // builds the tables from the model (tests skip migrations)
 
-        _controller = new JobsController(_db);
+        _controller = new JobsController(_db, NullLogger<JobsController>.Instance); // logs are discarded in tests
     }
 
     public void Dispose()
