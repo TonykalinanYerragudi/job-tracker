@@ -4,6 +4,8 @@ A small web app for tracking job applications. For each application you store th
 
 **Live app:** https://proud-sky-0e81ca800.4.azurestaticapps.net
 
+![Job Tracker jobs page: a table of job applications with company, role, a colored status badge and the date applied, a status filter, an "Add job" button, and Edit and Delete buttons on each row](docs/images/job-list.png)
+
 > The first request after a quiet period can take up to a minute. The API scales to zero and the database pauses when idle, so both have to wake up. The UI shows a loading message while it waits.
 
 It is a learning project: an ASP.NET Core API and an Angular app, packaged with Docker and deployed to Azure by GitHub Actions.
@@ -165,9 +167,14 @@ One exception: the UI deploy uses a Static Web Apps deployment token, stored as 
 - **OIDC:** replacing stored deployment secrets with short-lived OIDC tokens and managed identities.
 - **Least privilege:** giving each identity only the roles it needs.
 - **Cold starts:** a serverless database and scale-to-zero hosting are cheap, but slow to wake, so the health check retries and the UI shows a loading message.
+- **Health probes:** the container was running, but Azure never marked the new revision ready. The probes checked port 80, while the API listens on 8080. Changing all three probes to 8080 fixed it.
 
 ## Next steps
 
 - **Kubernetes (AKS):** run the same containers on Kubernetes, to learn deployments, services and ingress.
 - **Entra ID sign-in:** add user login to the UI, and require a valid token on the API.
 - **Bicep:** describe all the Azure resources as code, so the whole setup can be recreated with one command.
+
+## License
+
+This project is under the MIT License. See [LICENSE](LICENSE).
