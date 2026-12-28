@@ -1,7 +1,7 @@
 # Job Tracker on Azure: 2-day plan
 
 Stack: ASP.NET Core Web API (`api/`), Angular (`web/`), GitHub, Azure.
-Resource group: `rg-tracker-dev` (delete it to remove everything).
+Resource group: `rg-learning` (delete it to remove everything).
 
 ## Day 1: Backend on Azure
 - [x] 1. Scaffold repo, `api/` and `web/`. Commit.
@@ -17,7 +17,7 @@ Resource group: `rg-tracker-dev` (delete it to remove everything).
 - [x] 3. GitHub Actions workflow for the API on push to `main`.
 - [ ] 4. Application Insights (done: API telemetry via the Azure Monitor OpenTelemetry distro, UI telemetry via the browser SDK, `/health` with a database check). **Open: one alert rule (5xx).**
 - [x] 5. README (architecture, services, run locally, known gaps) + CLAUDE.md.
-- [ ] 6. Check costs; keep or delete `rg-tracker-dev`.
+- [ ] 6. Check costs; keep or delete `rg-learning`.
 
 ## Stretch
 Key Vault + managed identity everywhere, Bicep, OIDC from GitHub Actions, Entra ID sign-in, Blob Storage, AI feature.

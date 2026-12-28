@@ -11,7 +11,7 @@ Values used below:
 | SQL server | `<sql-server>.database.windows.net` |
 | Database | `<database>` |
 | App Service name | `<app-name>` (replace everywhere) |
-| Resource group for the App Service | `rg-tracker-dev` |
+| Resource group for the App Service | `rg-learning` |
 
 ## Background (short)
 
@@ -23,7 +23,7 @@ Values used below:
 
 ```sh
 az webapp identity assign \
-  --resource-group rg-tracker-dev \
+  --resource-group rg-learning \
   --name <app-name>
 ```
 
@@ -66,7 +66,7 @@ Store it as an app setting. The double underscore `__` means a nested key, so `C
 
 ```sh
 az webapp config appsettings set \
-  --resource-group rg-tracker-dev \
+  --resource-group rg-learning \
   --name <app-name> \
   --settings "ConnectionStrings__Default=Server=tcp:<sql-server>.database.windows.net,1433;Database=<database>;Authentication=Active Directory Default;Encrypt=True;TrustServerCertificate=False;"
 ```
@@ -82,7 +82,7 @@ The server currently has the rule `AllowAllWindowsAzureIps` (0.0.0.0), which let
 ## 5. Restart and test
 
 ```sh
-az webapp restart --resource-group rg-tracker-dev --name <app-name>
+az webapp restart --resource-group rg-learning --name <app-name>
 curl https://<app-name>.azurewebsites.net/api/jobs
 ```
 
