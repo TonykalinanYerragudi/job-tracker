@@ -1,7 +1,7 @@
 // Production settings. `ng build --configuration production` swaps this file in for environment.ts
 // (see fileReplacements in angular.json).
 export const environment = {
-  apiBaseUrl: 'https://app-tracker-api-tony01-gmeadtancbc9b2fz.centralindia-01.azurewebsites.net',
+  apiBaseUrl: 'https://ca-tracker-api.wittymushroom-e267d75b.centralindia.azurecontainerapps.io',
   // Browser connection string for the Application Insights resource. It is not a secret: it ends up in the
   // public JavaScript bundle anyway. It only says where telemetry goes; it cannot read any data.
   appInsightsConnectionString:
