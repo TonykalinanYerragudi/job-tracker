@@ -1,0 +1,26 @@
+# Build output and caches. The container builds its own.
+**/bin
+**/obj
+**/TestResults
+
+# Local settings and secrets. Never copy these into the image.
+secrets.json
+appsettings.*.local.json
+**/.env
+**/.env.*
+**/*.pfx
+**/*.publishsettings
+
+# Local SQLite databases.
+**/*.db
+**/*.db-shm
+**/*.db-wal
+
+# Editor, git and Docker files that the image does not need.
+**/.vs
+**/*.user
+**/*.suo
+.git
+.gitignore
+.dockerignore
+Dockerfile
