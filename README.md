@@ -49,7 +49,21 @@ flowchart LR
 
 The browser loads the Angular app from Static Web Apps, then calls the API on Container Apps directly. The API only accepts browser calls from the UI's address (CORS). It reads and writes Azure SQL using its managed identity, so there is no database password. The browser and the API both send telemetry to Application Insights.
 
-An older copy of the API still runs on **App Service** as a temporary backup (not shown above). The UI no longer calls it.
+## How the hosting evolved
+
+1. **Version 1:** the API ran on Azure App Service. GitHub Actions built the .NET code and deployed it as a zip package.
+2. **Version 2 (now):** the same API runs as a Docker container on Azure Container Apps. GitHub Actions builds an image, pushes it to Azure Container Registry, and Container Apps runs it.
+
+**Why I moved:** to learn containers, to run the same container (built from one Dockerfile) on my Mac and in Azure, and to get revisions and scale to zero.
+
+**How I moved safely:** both versions ran side by side on the same database. I tested the new API first, then changed the UI's API URL. App Service stays as a backup, so switching back is a one-line change.
+
+| | App Service (version 1) | Container Apps (version 2) |
+|---|---|---|
+| What gets deployed | The published .NET app, as a zip package | A Docker image from Container Registry, tagged with the commit SHA |
+| How it scales here | Free plan (F1): one instance, never scales to zero. The free plan unloads the app when idle, so the first request is slow too. Paid plans scale out and can stay always on. | On HTTP traffic, from 0 to 1 copy. Scales to zero when idle, then wakes on the next request. |
+| How to roll back | Re-run the workflow for an older commit, or revert on `main`. Paid plans add deployment slots for an instant swap back. | Point the app at an older image tag. Each change creates a new revision. |
+| When I'd choose it | One web app or API, deployed as code with no Dockerfile. It has built-in extras such as deployment slots, sign-in and custom domains. | The app is already a container, I want the same image everywhere, scale to zero, or several services together. |
 
 ## Azure services
 
@@ -63,7 +77,7 @@ All resources are in the resource group `rg-learning`.
 | Azure SQL Database (serverless, free offer) | Stores the job applications. Pauses after 60 minutes without use. |
 | Application Insights + Log Analytics | Collects requests, SQL calls, logs and errors from the API, and page views and failed calls from the browser. |
 | Managed identities (Microsoft Entra ID) | Let GitHub Actions and the API sign in to Azure services without passwords. |
-| App Service (F1) | Temporary backup host for the API. Still deployed by its own workflow. Will be removed. |
+| App Service (F1) | Temporary backup host for the API (version 1). Will be removed. |
 
 ## Run it locally with Docker Compose
 
