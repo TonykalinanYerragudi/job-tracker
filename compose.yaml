@@ -1,0 +1,48 @@
+# Local development only: runs the database, API and web UI together on your Mac.
+# Start with:  docker compose up -d --build
+# The password comes from .env (copy .env.example to .env first). .env is git-ignored.
+
+services:
+  # SQL Server 2022 in a container. Stands in for Azure SQL on your machine.
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    # The SQL Server image is built for Intel/AMD (amd64) only. On Apple silicon Docker runs it
+    # through emulation, so it works but starts slower.
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"                                     # accept Microsoft's license
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD:?Set SA_PASSWORD in .env}  # the "sa" admin password
+    volumes:
+      - sqldata:/var/opt/mssql                             # keeps the data when the container is recreated
+    # Health check: run a tiny query. The API waits until this passes.
+    # $$ tells Compose to pass the variable through to the container's shell, not expand it here.
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # No "ports:" here on purpose. Only containers in this compose file can reach the database.
+
+  # The ASP.NET API. Built from api/Dockerfile.
+  api:
+    build: ./api
+    ports:
+      - "5050:8080"                                        # your Mac port 5050 -> container port 8080
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development                  # loads appsettings.Development.json (allows localhost:4200)
+      # Server "db" is this compose service. Username and password are SQL login "sa".
+      ConnectionStrings__Default: "Server=db,1433;Database=JobTracker;User Id=sa;Password=${SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;"
+      Database__MigrateOnStartup: "true"                   # create the tables at startup (see Program.cs)
+    depends_on:
+      db:
+        condition: service_healthy                         # start only after the database health check passes
+
+  # The Angular UI, served by nginx. Built from web/Dockerfile with the "docker" configuration.
+  web:
+    build: ./web
+    ports:
+      - "4200:80"                                          # open http://localhost:4200 in your browser
+
+volumes:
+  sqldata:                                                 # named volume managed by Docker

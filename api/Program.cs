@@ -66,6 +66,16 @@ app.UseCors("Frontend");  // must come before controllers and auth
 app.UseAuthorization();
 app.MapControllers();
 
+// Local Docker Compose only: create or update the tables from the EF Core migrations at startup.
+// Runs only in Development AND when Database:MigrateOnStartup is true (set in compose.yaml).
+// The flag matters because `dotnet run` in Development points at Azure SQL too, and must not migrate it.
+// Azure App Service sets neither, so nothing changes there.
+if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+{
+    using var scope = app.Services.CreateScope();
+    scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();
+}
+
 app.Run();
 
 // Lets the test project reference this app's classes.

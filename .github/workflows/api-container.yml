@@ -1,0 +1,126 @@
+name: API container - build and deploy to Container Apps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - ".github/workflows/api-container.yml"
+  workflow_dispatch:
+
+# id-token: write lets the run ask GitHub for a short-lived OIDC token, which Azure exchanges for a login.
+# contents: read lets it check out the code. Nothing else is allowed.
+permissions:
+  id-token: write
+  contents: read
+
+# If two pushes land close together, run the deploys one after the other instead of at the same time.
+concurrency:
+  group: api-container
+  cancel-in-progress: false
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  RESOURCE_GROUP: rg-learning
+  CONTAINER_APP: ca-tracker-api
+  CONTAINER_NAME: jobtracker-api           # the container inside the Container App
+  ACR_NAME: acrtrackertony01
+  # This registry's address has a random "domain name label" suffix: <name>-<suffix>.azurecr.io,
+  # not the usual <name>.azurecr.io. The suffix is passed to `az acr login` below.
+  ACR_SUFFIX: czauhxfxa7fjgfcj
+  ACR_LOGIN_SERVER: acrtrackertony01-czauhxfxa7fjgfcj.azurecr.io
+  IMAGE_NAME: jobtracker-api
+
+jobs:
+  # Job 1: run the API tests. No Azure access here.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Test
+        run: dotnet test JobTracker.slnx -c Release
+
+  # Job 2: build the image, push it to ACR, and point the Container App at it. Runs only if the tests pass.
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Full image name, tagged with the commit SHA, so every image in ACR maps to exactly one commit.
+      # Saved to GITHUB_ENV so the later steps can use $IMAGE.
+      - name: Set image name
+        run: echo "IMAGE=$ACR_LOGIN_SERVER/$IMAGE_NAME:$GITHUB_SHA" >> "$GITHUB_ENV"
+
+      # Same OIDC login and same secrets as api.yml. No password is stored in GitHub.
+      - name: Log in to Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Gives Docker a short-lived ACR token from the Azure login above (needs the AcrPush role).
+      # No ACR admin user. Leave out --resource-group: the login identity cannot read the registry
+      # resource, and without -g the CLI builds the address from --name and --suffix.
+      - name: Log in to ACR
+        run: az acr login --name "$ACR_NAME" --suffix "$ACR_SUFFIX"
+
+      # Container Apps runs on Intel/AMD (linux/amd64). Saying so explicitly keeps the image right
+      # even if this ever runs on an ARM machine.
+      - name: Build image
+        run: docker build --platform linux/amd64 -t "$IMAGE" ./api
+
+      - name: Push image
+        run: docker push "$IMAGE"
+
+      # Changes only the image. Environment variables, secrets, scaling, ingress and identity stay
+      # as they are. Container Apps creates a new revision and moves traffic to it.
+      - name: Update Container App
+        run: |
+          az extension add --name containerapp --upgrade --only-show-errors
+          az containerapp update \
+            --name "$CONTAINER_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --container-name "$CONTAINER_NAME" \
+            --image "$IMAGE" \
+            --only-show-errors \
+            --query "{revision:properties.latestRevisionName, image:properties.template.containers[0].image}" \
+            -o table
+
+      # /health checks the API and the database. A serverless database may be asleep and take up to a
+      # minute to wake, so keep trying for up to 3 minutes. Pass only when the body is exactly "Healthy".
+      - name: Check /health
+        run: |
+          FQDN=$(az containerapp show --name "$CONTAINER_APP" --resource-group "$RESOURCE_GROUP" \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          URL="https://$FQDN/health"
+          deadline=$((SECONDS + 180))
+          attempt=0
+          while [ $SECONDS -lt $deadline ]; do
+            attempt=$((attempt + 1))
+            # Wait until traffic is on the new revision, so we test the new image and not the old one.
+            latest=$(az containerapp show --name "$CONTAINER_APP" --resource-group "$RESOURCE_GROUP" \
+              --query properties.latestRevisionName -o tsv)
+            ready=$(az containerapp show --name "$CONTAINER_APP" --resource-group "$RESOURCE_GROUP" \
+              --query properties.latestReadyRevisionName -o tsv)
+            if [ "$latest" = "$ready" ]; then
+              body=$(curl -s --max-time 30 "$URL" || true)
+              echo "Attempt $attempt: $URL -> '${body}'"
+              if [ "$body" = "Healthy" ]; then
+                echo "API is Healthy on revision $ready."
+                exit 0
+              fi
+            else
+              echo "Attempt $attempt: waiting for revision $latest to be ready (ready: $ready)"
+            fi
+            sleep 10
+          done
+          echo "::error::$URL did not return Healthy within 3 minutes."
+          exit 1
