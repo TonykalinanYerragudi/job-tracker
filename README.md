@@ -1,86 +1,108 @@
 # Job Tracker
 
-A small web app for tracking job applications: company, role, status (Applied, Interviewing, Offer, Rejected, Withdrawn), date applied, and notes. You can list, filter by status, add, edit, and delete applications.
+A small web app for tracking job applications. For each application you store the company, role, status (Applied, Interviewing, Offer, Rejected, Withdrawn), date applied and notes. You can list, filter by status, add, edit and delete applications.
 
-It is a learning project for building and running an ASP.NET Core API and an Angular app on Azure, with CI/CD from GitHub. The plan is in [docs/PLAN.md](docs/PLAN.md).
+**Live app:** https://proud-sky-0e81ca800.4.azurestaticapps.net
+
+> The first request after a quiet period can take up to a minute. The API scales to zero and the database pauses when idle, so both have to wake up. The UI shows a loading message while it waits.
+
+It is a learning project: an ASP.NET Core API and an Angular app, packaged with Docker and deployed to Azure by GitHub Actions.
+
+**Tech stack**
+
+- **API:** ASP.NET Core 10 Web API, Entity Framework Core, xUnit tests
+- **UI:** Angular 21 (standalone components, signals, reactive forms), Vitest tests
+- **Database:** Azure SQL (SQL Server 2022 in a container locally)
+- **Containers:** Docker (multi-stage builds), Docker Compose, nginx for the UI
+- **Cloud:** Azure Container Apps, Container Registry, Static Web Apps, Azure SQL, Application Insights
+- **CI/CD:** GitHub Actions with OIDC sign-in to Azure
 
 ## Architecture
 
 ```mermaid
 flowchart LR
   user([Browser])
-  subgraph Azure
+  gha[GitHub Actions]
+
+  subgraph azure["Azure (resource group rg-learning)"]
     swa[Static Web Apps<br/>Angular UI]
-    api[App Service<br/>ASP.NET Core API]
-    sql[(Azure SQL<br/>serverless database)]
+    ca[Container Apps<br/>.NET API]
+    acr[(Container Registry)]
+    sql[(Azure SQL<br/>serverless)]
     ai[Application Insights]
   end
-  gh[GitHub Actions]
 
-  user -- "HTML, JS, CSS" --> swa
-  user -- "JSON over HTTPS (CORS)" --> api
-  user -- "page views, failed calls, trace IDs" --> ai
-  api -- "SQL over TLS, Entra managed identity" --> sql
-  api -- "requests, SQL calls, logs" --> ai
-  gh -- "deployment token" --> swa
-  gh -- "OIDC login, then zip deploy" --> api
+  user -- "loads the UI" --> swa
+  user -- "JSON over HTTPS" --> ca
+  ca -- "managed identity" --> sql
+
+  gha -- "push image" --> acr
+  acr -- "pull image" --> ca
+  gha -- "deploy new image" --> ca
+  gha -- "deploy UI" --> swa
+
+  user -. "page views, errors" .-> ai
+  ca -. "requests, SQL calls, logs" .-> ai
 ```
 
-The browser loads the UI from Static Web Apps. The UI calls the API on App Service directly, and the API allows only the UI's origins (CORS). The API reads and writes Azure SQL with its managed identity, so there is no password. Both the API and the browser send telemetry to Application Insights.
+The browser loads the Angular app from Static Web Apps, then calls the API on Container Apps directly. The API only accepts browser calls from the UI's address (CORS). It reads and writes Azure SQL using its managed identity, so there is no database password. The browser and the API both send telemetry to Application Insights.
+
+An older copy of the API still runs on **App Service** as a temporary backup (not shown above). The UI no longer calls it.
 
 ## Azure services
 
-| Service | Used for | Why this one |
-|---|---|---|
-| App Service | Hosts the ASP.NET Core API | Runs .NET without managing servers. Supports managed identity and app settings. |
-| Static Web Apps | Hosts the Angular build | Free tier for static sites. Deploys from GitHub. Serves `index.html` for deep links through `navigationFallback`. |
-| Azure SQL Database (serverless) | Stores jobs | A real SQL Server engine. Serverless and free-offer tiers keep the cost low, at the price of auto-pausing. |
-| Application Insights | Logs, requests, SQL calls, page views, failed HTTP calls | Built into Azure, with queries in the portal. Works with OpenTelemetry on the API and the JavaScript SDK in the browser. |
-| Microsoft Entra ID | Managed identity (App Service to SQL) and OIDC federation (GitHub to Azure) | No passwords or client secrets stored for database access or deployment. |
-| GitHub Actions | Builds, tests, and deploys on push to `main` | Lives next to the code. Uses OIDC for Azure login. |
+All resources are in the resource group `rg-learning`.
 
-Target resource group: `rg-tracker-dev`, tagged `project=tracker` and `env=dev`. Not every resource is there yet (see Known gaps).
+| Service | What it does here |
+|---|---|
+| Static Web Apps (Free) | Hosts the Angular UI. Sends every route to `index.html`, so refreshing a page works. |
+| Container Apps (Consumption) | Runs the API container. Scales to zero when idle, so it costs nothing while unused. |
+| Container Registry | Stores the API images, one tag per commit. |
+| Azure SQL Database (serverless, free offer) | Stores the job applications. Pauses after 60 minutes without use. |
+| Application Insights + Log Analytics | Collects requests, SQL calls, logs and errors from the API, and page views and failed calls from the browser. |
+| Managed identities (Microsoft Entra ID) | Let GitHub Actions and the API sign in to Azure services without passwords. |
+| App Service (F1) | Temporary backup host for the API. Still deployed by its own workflow. Will be removed. |
 
-## Run it locally
+## Run it locally with Docker Compose
 
-You need the .NET 10 SDK, Node.js (current LTS), and the Azure CLI.
+You need Docker Desktop. `compose.yaml` starts three containers: SQL Server, the API and the UI.
 
-1. **Database access.** Sign in with `az login`. Store the API's connection string in user-secrets. It is not in git. See [docs/AZURE-SQL.md](docs/AZURE-SQL.md) for the setup. Your Entra account needs access to the database.
-
-   ```sh
-   cd api
-   dotnet user-secrets set "ConnectionStrings:Default" "<connection string>"
-   ```
-
-2. **Apply migrations** (run once, and again after model changes):
+1. Create your `.env` file and set a password. `.env` is git-ignored.
 
    ```sh
-   cd api
-   dotnet tool restore
-   dotnet ef database update
+   cp .env.example .env
+   # edit .env and set SA_PASSWORD
    ```
 
-3. **Start the API** on http://localhost:5297:
+   The password needs at least 8 characters, with at least 3 of these: uppercase, lowercase, digits, symbols. Avoid `; = " ' $`.
+
+2. Build and start everything:
 
    ```sh
-   cd api
-   dotnet run --launch-profile http
+   docker compose up -d --build
+   docker compose logs -f api     # optional: watch the API start
    ```
 
-   - Scalar UI: http://localhost:5297/scalar/v1
-   - Health: http://localhost:5297/health (checks the database) and `/health/live` (no database call)
+   On the first start the API creates the database tables from the EF Core migrations. This only happens in this local setup.
 
-4. **Start the UI** on http://localhost:4200. It calls the API at `http://localhost:5297`:
+3. Open the app:
+
+   | Container | Address | Notes |
+   |---|---|---|
+   | UI | http://localhost:4200 | Angular app served by nginx |
+   | API | http://localhost:5050 | Try `/health`, `/health/live` and `/scalar/v1` |
+   | Database | no address | Only the API container can reach it |
+
+4. Stop it:
 
    ```sh
-   cd web
-   npm install
-   npm start
+   docker compose down        # stop and remove the containers, keep the data
+   docker compose down -v     # also delete the database volume (start fresh)
    ```
 
-Telemetry is off locally. The API only sends to Application Insights when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set, and the UI's connection string is empty in `environment.ts`.
+On Apple silicon Macs, SQL Server runs through emulation (it has no ARM image), so it starts slowly.
 
-### Tests and checks
+### Tests
 
 ```sh
 dotnet test JobTracker.slnx                              # API tests (xUnit, SQLite in memory)
@@ -88,37 +110,64 @@ cd web && npm test -- --watch=false                      # UI tests (Vitest)
 cd web && npm run build -- --configuration production   # production build
 ```
 
-## How it is deployed
+## How deployment works
 
-**API: `.github/workflows/api.yml`.** Runs on a push to `main` that changes `api/`, `tests/`, or the workflow file, or by hand.
+Every workflow runs on a push to `main`, and only when its files change.
 
-1. **Build job:** restore, build, test, publish, and upload the publish folder as an artifact. No Azure access in this job.
-2. **Deploy job** (only after the build passes): logs in to Azure with OIDC (`azure/login@v2`, using the repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`). No client secret is stored. Then it deploys the publish folder to App Service with `azure/webapps-deploy@v3`.
+| Workflow | Starts when these change | What it does |
+|---|---|---|
+| `api-container.yml` | `api/**`, the workflow file. Or by hand. | Tests, builds the image, deploys it to Container Apps. |
+| `azure-static-web-apps-*.yml` | `web/**`, the workflow file. Also on pull requests. | Builds the Angular app and deploys it. A pull request gets its own preview site. |
+| `api.yml` | `api/**`, `tests/**`, the workflow file. Or by hand. | Tests and deploys the API to the App Service backup. |
 
-**UI: `.github/workflows/azure-static-web-apps-proud-sky-0e81ca800.yml`.** Runs on a push to `main` or a pull request that changes `web/` or the workflow file.
+The API container workflow, step by step:
 
-- The Static Web Apps deploy action builds `./web`. The Angular default configuration is `production`, so the build uses `environment.production.ts` (the API URL).
-- It uploads `dist/web/browser`. The deployment token is in the repository secret `AZURE_STATIC_WEB_APPS_API_TOKEN_PROUD_SKY_0E81CA800`.
-- Closing a pull request removes its preview environment.
+1. **Tests first.** Runs the API tests. If they fail, nothing is deployed.
+2. **Sign in.** Signs in to Azure with OIDC (see Security).
+3. **Build and push.** Builds the image for `linux/amd64` and tags it with the commit SHA. Then pushes it to the Container Registry.
+4. **Deploy.** Updates the Container App to the new image. Only the image changes. Settings, scaling and identity stay the same.
+5. **Check.** Waits for the new version to be ready, then calls `/health` every 10 seconds for up to 3 minutes. `/health` also checks the database, which may need time to wake up. The run fails unless the answer is `Healthy`.
 
-**Settings set in Azure (not in git):**
+**Rolling back.** Every image is kept in the registry under its commit SHA. To go back, point the Container App at an older tag:
 
-- App Service `ConnectionStrings__Default`: the Azure SQL connection string with managed identity (see [docs/AZURE-SQL.md](docs/AZURE-SQL.md)).
-- App Service `APPLICATIONINSIGHTS_CONNECTION_STRING`: turns on API telemetry.
-- App Service `AllowedOrigins__0`: the Static Web Apps URL, so the browser may call the API.
+```sh
+az containerapp update -g rg-learning -n <container-app> \
+  --image <registry>.azurecr.io/jobtracker-api:<older-commit-sha>
+```
 
-**Database migrations are not deployed automatically.** Run `dotnet ef database update` yourself after a model change.
+Or revert the bad commit on `main`. The workflow then builds and deploys the reverted code.
+
+**Database migrations in Azure are manual.** After a model change, run `dotnet ef database update` from `api/` against the Azure database.
+
+## Security
+
+**No stored passwords for Azure access.**
+
+- **GitHub Actions to Azure:** GitHub Actions signs in with OIDC. GitHub gives each run a short-lived token, and Azure trusts it only for this repository's `main` branch. The token maps to a managed identity with three roles:
+  - push images to the registry (AcrPush)
+  - update Container Apps in `rg-learning` (Container Apps Contributor)
+  - deploy the App Service backup (Website Contributor)
+- **The API on Container Apps:** has its own managed identity. It uses it to pull its image from the registry (AcrPull) and to sign in to Azure SQL (Microsoft Entra authentication).
+- **The App Service backup:** signs in to Azure SQL with its own system-assigned identity.
+
+The registry's admin user is turned off. The only password is the local SQL Server password in your own `.env` file, which is git-ignored.
+
+One exception: the UI deploy uses a Static Web Apps deployment token, stored as a GitHub secret.
 
 ## Known gaps
 
-- **No sign-in and no authentication.** The API has no login. Anyone who can reach the API URL can read, change, and delete every job. Sign-in with Entra ID is a planned stretch goal.
-- **Scalar and OpenAPI are public in production.** `/scalar/v1` and `/openapi/v1.json` are enabled in every environment. Restrict them to Development before real data goes in.
-- **Database access through a broad firewall rule.** The Azure SQL server has `AllowAllWindowsAzureIps` (0.0.0.0), which lets any Azure-hosted client try to connect. Login still needs an Entra identity with database access. There is also a rule for a developer machine that should be removed when it's no longer needed. Use a private endpoint or VNet rules for real data.
-- **Alerts are not set up.** The planned rule (5xx errors on the API) is not created yet. Application Insights collects the data, but nothing notifies anyone.
-- **The UI pipeline does not run the UI tests.** The Static Web Apps workflow builds and deploys but does not run `npm test`. The API workflow does run its tests.
-- **Migrations are manual.** Run `dotnet ef database update` from `api/` after a model change. They do not run at startup or in the pipeline.
-- **The serverless database auto-pauses.** The first request after an idle period can take a minute or more. The connection string has no `Connect Timeout` set, and `/health` returns 503 while the database resumes.
-- **Some resources are outside `rg-tracker-dev`.** The SQL server, App Service, managed identity, and Static Web App are in another resource group, and some lack the required tags. CLAUDE.md requires `rg-tracker-dev` and both tags.
-- **The browser's Application Insights connection string is committed.** This is deliberate (see CLAUDE.md). It is public in the JavaScript bundle and cannot read data. Do not commit the API's connection string.
-- **Old action versions.** The Static Web Apps workflow uses `actions/checkout@v3` and `actions/github-script@v6`, and the API workflow uses `@v4` actions. GitHub warns about Node 20 deprecation.
-- **No pagination.** `GET /api/jobs` returns every job. This is fine for a personal tracker, not for large data sets.
+- **No user sign-in yet**, so use sample data only.
+
+## What I learned
+
+- **Docker images:** building small, non-root images with multi-stage builds, and keeping secrets out of them.
+- **Docker Compose:** running a UI, an API and a database together, with health checks deciding the start order.
+- **OIDC:** replacing stored deployment secrets with short-lived OIDC tokens and managed identities.
+- **Least privilege:** giving each identity only the roles it needs.
+- **Cold starts:** a serverless database and scale-to-zero hosting are cheap, but slow to wake, so the health check retries and the UI shows a loading message.
+
+## Next steps
+
+- **Kubernetes (AKS):** run the same containers on Kubernetes, to learn deployments, services and ingress.
+- **Entra ID sign-in:** add user login to the UI, and require a valid token on the API.
+- **Bicep:** describe all the Azure resources as code, so the whole setup can be recreated with one command.
