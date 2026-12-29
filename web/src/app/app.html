@@ -1,11 +1,24 @@
 <header class="topbar">
-  <a class="brand" routerLink="/jobs">Job Tracker</a>
-  <nav>
-    <a routerLink="/jobs" routerLinkActive="active">Jobs</a>
-    <a routerLink="/jobs/new" routerLinkActive="active">Add job</a>
-  </nav>
+  <a class="brand" routerLink="/">Job Tracker</a>
+  @if (auth.isSignedIn()) {
+    <nav>
+      <a routerLink="/jobs" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Jobs</a>
+      <a routerLink="/jobs/new" routerLinkActive="active">Add job</a>
+    </nav>
+    <div class="user">
+      <!-- The name may be missing from the token; then show a neutral label. -->
+      <span class="user-name">{{ auth.displayName() ?? 'Signed in' }}</span>
+      <button type="button" class="button" (click)="auth.signOut()">Sign out</button>
+    </div>
+  }
 </header>
 
 <main class="content">
+  @if (auth.sessionExpired()) {
+    <div class="alert session-expired" role="alert">
+      <span>Your session has expired. Sign in again to keep working.</span>
+      <button type="button" class="button primary" (click)="signInAgain()">Sign in again</button>
+    </div>
+  }
   <router-outlet />
 </main>

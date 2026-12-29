@@ -7,6 +7,9 @@ public class Job
 {
     public int Id { get; set; }
 
+    // Owner of this job (Users.Id). Always set by the API from the signed-in user, never from the request body.
+    public int UserId { get; set; }
+
     [Required, MaxLength(100)]
     public string Company { get; set; } = string.Empty;
 

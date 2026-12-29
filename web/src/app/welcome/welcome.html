@@ -1,0 +1,12 @@
+<section class="page narrow">
+  <div class="card welcome">
+    <h1>Welcome to Job Tracker</h1>
+    <p class="muted">Keep every job application in one place, from first reply to offer. Your jobs are private to your account.</p>
+
+    @if (auth.signInError(); as message) {
+      <div class="alert" role="alert">{{ message }}</div>
+    }
+
+    <button type="button" class="button primary" (click)="signIn()">Sign in</button>
+  </div>
+</section>
