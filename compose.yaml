@@ -34,6 +34,11 @@ services:
       # Server "db" is this compose service. Username and password are SQL login "sa".
       ConnectionStrings__Default: "Server=db,1433;Database=JobTracker;User Id=sa;Password=${SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;"
       Database__MigrateOnStartup: "true"                   # create the tables at startup (see Program.cs)
+      # Sign-in with Microsoft Entra External ID: identifiers, not secrets (the API only checks tokens).
+      # The same values are in api/appsettings.json; set here so it is clear what the container uses.
+      EntraExternalId__Authority: "https://jobtrackertony01.ciamlogin.com/0139141f-69dc-49bc-8dad-1eb1845f68ce/v2.0"
+      EntraExternalId__Audience: "d7b1970c-700c-44f4-bd04-da0ebd4c9dcf"   # the API's application (client) ID
+      EntraExternalId__RequiredScope: "Jobs.ReadWrite"     # the token's "scp" claim must include this
     depends_on:
       db:
         condition: service_healthy                         # start only after the database health check passes

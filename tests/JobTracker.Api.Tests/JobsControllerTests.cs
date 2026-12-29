@@ -1,8 +1,11 @@
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using JobTracker.Api.Auth;
 using JobTracker.Api.Controllers;
 using JobTracker.Api.Data;
 using JobTracker.Api.Dtos;
 using JobTracker.Api.Models;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -28,7 +31,19 @@ public class JobsControllerTests : IDisposable
         _db = new AppDbContext(options);
         _db.Database.EnsureCreated(); // builds the tables from the model (tests skip migrations)
 
-        _controller = new JobsController(_db, NullLogger<JobsController>.Instance); // logs are discarded in tests
+        // The controller runs as a signed-in user: a principal with an "oid" claim, as a real token would give.
+        // Sign-in itself (401/403) is tested end to end in AuthorizationTests.
+        var users = new UserProvisioner(_db, NullLogger<UserProvisioner>.Instance);
+        _controller = new JobsController(_db, users, NullLogger<JobsController>.Instance) // logs are discarded in tests
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimNames.ObjectId, "user-a")], "Test"))
+                }
+            }
+        };
     }
 
     public void Dispose()

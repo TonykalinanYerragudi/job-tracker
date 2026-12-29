@@ -1,6 +1,9 @@
 using System.Text.Json.Serialization;
 using Azure.Monitor.OpenTelemetry.AspNetCore;
+using JobTracker.Api.Auth;
 using JobTracker.Api.Data;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 
@@ -25,14 +28,72 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 // Browser origins allowed to call the API, from config (AllowedOrigins).
 // Dev: http://localhost:4200 (appsettings.Development.json). Production: add the Static Web Apps URL in App Service settings.
 var allowedOrigins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>() ?? [];
-// Headers the browser may send. Content-Type is needed for JSON bodies. The traceparent, tracestate,
+// Headers the browser may send. Content-Type is needed for JSON bodies. Authorization carries the
+// "Bearer <token>" sign-in token. The traceparent, tracestate,
 // Request-Id and Request-Context headers come from the Angular Application Insights SDK, which uses them
 // to link a browser request to the API request it triggers (distributed tracing).
 builder.Services.AddCors(options =>
     options.AddPolicy("Frontend", policy =>
         policy.WithOrigins(allowedOrigins)
-              .WithHeaders("Content-Type", "traceparent", "tracestate", "Request-Id", "Request-Context")
+              .WithHeaders("Content-Type", "Authorization", "traceparent", "tracestate", "Request-Id", "Request-Context")
               .AllowAnyMethod()));
+
+// Sign-in with Microsoft Entra External ID. The Angular app signs the user in and sends an access
+// token (a JWT) in the Authorization header. This API never sees a password; it only checks the token.
+var entra = builder.Configuration.GetSection(EntraExternalIdOptions.SectionName).Get<EntraExternalIdOptions>()
+    ?? new EntraExternalIdOptions();
+if (string.IsNullOrWhiteSpace(entra.Authority) || string.IsNullOrWhiteSpace(entra.Audience)
+    || string.IsNullOrWhiteSpace(entra.RequiredScope))
+{
+    throw new InvalidOperationException(
+        $"Missing {EntraExternalIdOptions.SectionName}:Authority, :Audience or :RequiredScope.");
+}
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        // At startup (lazily, on the first request) the handler downloads
+        // {Authority}/.well-known/openid-configuration. That metadata document gives:
+        //   - "issuer": the only issuer we accept (checked against the token's "iss" claim)
+        //   - "jwks_uri": the tenant's public signing keys (checked against the token's signature)
+        // Keys are refreshed automatically when Entra rotates them.
+        options.Authority = entra.Authority;
+        options.Audience = entra.Audience;
+        options.RequireHttpsMetadata = true;
+
+        // Keep claim names as in the token ("oid", "scp") instead of renaming them to long URLs.
+        options.MapInboundClaims = false;
+
+        // Spelled out so it is clear what is checked. These are already the defaults.
+        options.TokenValidationParameters.ValidateIssuer = true;           // "iss" = issuer from the metadata
+        options.TokenValidationParameters.ValidateAudience = true;         // "aud" = this API's client ID
+        options.TokenValidationParameters.ValidateLifetime = true;         // "exp"/"nbf": not expired, not early
+        options.TokenValidationParameters.ValidateIssuerSigningKey = true; // signature made by a tenant key
+        options.TokenValidationParameters.RequireSignedTokens = true;
+        options.TokenValidationParameters.RequireExpirationTime = true;
+        options.TokenValidationParameters.NameClaimType = ClaimNames.Name;
+    });
+
+builder.Services.AddAuthorization(options =>
+{
+    // Jobs endpoints: a valid token that carries the required scope and identifies a user.
+    // No token or a bad token -> 401. Valid token without the scope -> 403.
+    options.AddPolicy(AuthPolicies.JobsReadWrite, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireClaim(ClaimNames.ObjectId)
+        .RequireAssertion(context =>
+            // "scp" is one space-separated string, e.g. "Jobs.ReadWrite openid".
+            context.User.FindAll(ClaimNames.Scope)
+                .SelectMany(c => c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                .Contains(entra.RequiredScope, StringComparer.Ordinal)));
+
+    // Safe default: any endpoint without its own rule needs a signed-in user.
+    // Public endpoints (health, OpenAPI) opt out with AllowAnonymous() below.
+    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+});
+
+builder.Services.AddScoped<UserProvisioner>();
 
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
@@ -51,19 +112,21 @@ var app = builder.Build();
 
 // Scalar and the OpenAPI document are on in every environment for now.
 // TODO: restrict to Development before real users arrive (see README "Known gaps").
-app.MapOpenApi();            // serves /openapi/v1.json
-app.MapScalarApiReference(); // interactive UI at /scalar/v1
+app.MapOpenApi().AllowAnonymous();            // serves /openapi/v1.json
+app.MapScalarApiReference().AllowAnonymous(); // interactive UI at /scalar/v1
 
+// Health endpoints stay open (AllowAnonymous): Container Apps probes call them without a token.
 // /health: 200 when the API and the database both respond, 503 when the database check fails.
 // Note: a paused serverless database can take 30-60 s to resume, so the first call may time out with 503.
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health").AllowAnonymous();
 
 // /health/live: no database call. Use it for "is the process up?" checks, so a paused database doesn't look like an app crash.
-app.MapGet("/health/live", () => Results.Ok(new { status = "Live" }));
+app.MapGet("/health/live", () => Results.Ok(new { status = "Live" })).AllowAnonymous();
 
 app.UseHttpsRedirection();
 app.UseCors("Frontend");  // must come before controllers and auth
-app.UseAuthorization();
+app.UseAuthentication();  // reads and checks the token, sets HttpContext.User
+app.UseAuthorization();   // applies [Authorize] policies and the fallback policy
 app.MapControllers();
 
 // Local Docker Compose only: create or update the tables from the EF Core migrations at startup.
