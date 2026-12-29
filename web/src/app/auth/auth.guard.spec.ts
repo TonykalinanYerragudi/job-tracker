@@ -35,21 +35,33 @@ describe('authGuard', () => {
     expect(TestBed.inject(Router).serializeUrl(result as UrlTree)).toBe('/welcome?returnUrl=%2Fjobs%2Fnew');
   });
 
-  it('guards every jobs page', () => {
-    const jobs = routes.find(r => r.path === 'jobs');
-    expect(jobs?.canActivateChild).toEqual([authGuard]);
-    expect(jobs?.children?.map(c => c.path)).toEqual(['', 'new', ':id/edit']);
+  it('guards only the edit page: the list and Add job are open to visitors', () => {
+    const children = routes.find(r => r.path === 'jobs')?.children ?? [];
+    const guarded = Object.fromEntries(children.map(c => [c.path, c.canActivate ?? []]));
+    expect(guarded).toEqual({ '': [], new: [], ':id/edit': [authGuard] });
   });
 
-  for (const url of ['/jobs', '/jobs/new', '/jobs/7/edit', '/', '/anything']) {
-    it(`signed out: opening ${url} shows the welcome page`, async () => {
+  for (const [url, expected] of [
+    ['/jobs', '/jobs'],
+    ['/jobs/new', '/jobs/new'],
+    ['/', '/jobs'],
+    ['/anything', '/jobs']
+  ]) {
+    it(`signed out: ${url} opens for visitors (${expected})`, async () => {
       setup(false);
       const harness = await RouterTestingHarness.create();
       await harness.navigateByUrl(url);
-      expect(TestBed.inject(Router).url).toMatch(/^\/welcome\?returnUrl=/);
-      expect(harness.routeNativeElement?.textContent).toContain('Sign in');
+      expect(TestBed.inject(Router).url).toBe(expected);
     });
   }
+
+  it('signed out: an edit page sends the visitor to the welcome page', async () => {
+    setup(false);
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/jobs/7/edit');
+    expect(TestBed.inject(Router).url).toBe('/welcome?returnUrl=%2Fjobs%2F7%2Fedit');
+    expect(harness.routeNativeElement?.textContent).toContain('Sign in');
+  });
 
   it('signed in: opening a jobs page works', async () => {
     setup(true);

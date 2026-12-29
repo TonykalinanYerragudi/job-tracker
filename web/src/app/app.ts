@@ -14,8 +14,8 @@ export class App {
   protected readonly auth = inject(AuthService);
   private readonly router = inject(Router);
 
-  // After "Sign in again", come back to the page the user is on.
-  protected signInAgain(): void {
+  // Header "Sign in" and "Sign in again": come back to the page the user is on.
+  protected signIn(): void {
     this.auth.signIn(this.router.url);
   }
 }

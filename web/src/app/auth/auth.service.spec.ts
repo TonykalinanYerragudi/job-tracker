@@ -4,6 +4,7 @@ import { MsalService } from '@azure/msal-angular';
 import { AccountInfo, InteractionRequiredAuthError } from '@azure/msal-browser';
 import { of, throwError } from 'rxjs';
 
+import { JobDraftService } from '../jobs/job-draft.service';
 import { AuthService, SessionExpiredError, safeReturnUrl } from './auth.service';
 
 const account = { homeAccountId: 'h', localAccountId: 'l', environment: 'e', tenantId: 't', username: 'ada@example.com', name: 'Ada' } as AccountInfo;
@@ -81,6 +82,19 @@ describe('AuthService', () => {
       scopes: ['api://d7b1970c-700c-44f4-bd04-da0ebd4c9dcf/Jobs.ReadWrite'],
       state: '/jobs/7/edit'
     });
+  });
+
+  it('signOut() clears the saved form values and shows the signed-out state at once', async () => {
+    const { auth, msal } = setup({ accounts: [account] });
+    await auth.initialize();
+    const drafts = TestBed.inject(JobDraftService);
+    drafts.save({ jobId: null, values: { company: 'A', role: 'B', status: 'Applied', appliedOn: '2026-12-01', notes: '' } });
+
+    auth.signOut();
+
+    expect(drafts.load(null)).toBeNull();
+    expect(auth.isSignedIn()).toBe(false);
+    expect(msal.logoutRedirect).toHaveBeenCalledOnce();
   });
 
   it('getApiToken() returns the access token', async () => {
