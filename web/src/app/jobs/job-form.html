@@ -4,7 +4,7 @@
       <h1>{{ isEdit ? 'Edit job' : 'Add job' }}</h1>
       <p class="muted">{{ isEdit ? 'Update the details of this application.' : 'Record a new application.' }}</p>
     </div>
-    <a class="button" routerLink="/jobs">← Back to jobs</a>
+    <a class="button" routerLink="/jobs" (click)="discard()">← Back to jobs</a>
   </header>
 
   @if (loading()) {
@@ -13,6 +13,9 @@
     <div class="alert" role="alert">{{ loadError() }}</div>
   } @else {
     <form class="card form-card" [formGroup]="form" (ngSubmit)="submit()" novalidate>
+      @if (restored()) {
+        <div class="guest-banner" role="status">Your job is filled in again. Check it and press Save.</div>
+      }
       @if (formError()) {
         <div class="alert" role="alert">{{ formError() }}</div>
       }
@@ -71,8 +74,18 @@
         <button type="submit" class="button primary" [disabled]="saving()">
           {{ saving() ? 'Saving…' : 'Save job' }}
         </button>
-        <a class="button" routerLink="/jobs">Cancel</a>
+        <a class="button" routerLink="/jobs" (click)="discard()">Cancel</a>
       </div>
     </form>
   }
 </section>
+
+@if (signInReason(); as reason) {
+  <app-sign-in-prompt
+    [title]="reason === 'expired' ? 'Sign in again to save your job' : 'Sign in to save your job'"
+    [message]="reason === 'expired'
+      ? 'Your session has expired. What you typed is kept and will be here after you sign in.'
+      : 'What you typed is kept and will be here after you sign in.'"
+    (signIn)="signInToSave()"
+    (cancel)="closeSignIn()" />
+}

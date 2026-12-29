@@ -1,11 +1,23 @@
 <section class="page">
   <header class="page-header">
     <div>
-      <h1>Jobs</h1>
+      <h1>
+        Jobs
+        @if (isSample()) {
+          <span class="sample-label">Sample data</span>
+        }
+      </h1>
       <p class="muted">Track every application from first reply to offer.</p>
     </div>
     <a class="button primary" routerLink="/jobs/new">+ Add job</a>
   </header>
+
+  @if (isSample()) {
+    <div class="guest-banner" role="note">
+      <span>Sign in to track your own jobs. The jobs below are made-up examples.</span>
+      <button type="button" class="button primary" (click)="signIn()">Sign in</button>
+    </div>
+  }
 
   <div class="toolbar">
     <label>
@@ -41,6 +53,9 @@
   } @else {
     <div class="card table-wrap">
       <table>
+        @if (isSample()) {
+          <caption class="sr-only">Sample data: made-up jobs</caption>
+        }
         <thead>
           <tr>
             <th>Company</th>
@@ -58,7 +73,11 @@
               <td><span class="badge" [attr.data-status]="job.status">{{ job.status }}</span></td>
               <td>{{ job.appliedOn }}</td>
               <td class="actions">
-                <a class="button" [routerLink]="['/jobs', job.id, 'edit']">Edit</a>
+                @if (isSample()) {
+                  <button type="button" class="button" (click)="editSample()">Edit</button>
+                } @else {
+                  <a class="button" [routerLink]="['/jobs', job.id, 'edit']">Edit</a>
+                }
                 <button type="button" class="button danger" (click)="remove(job)">Delete</button>
               </td>
             </tr>
@@ -68,3 +87,11 @@
     </div>
   }
 </section>
+
+@if (showSignInPrompt()) {
+  <app-sign-in-prompt
+    title="Sign in to change jobs"
+    message="These are sample jobs. Sign in to track, edit and delete your own."
+    (signIn)="signIn()"
+    (cancel)="showSignInPrompt.set(false)" />
+}

@@ -5,6 +5,7 @@ import { AccountInfo, AuthError, BrowserAuthErrorCodes, InteractionRequiredAuthE
 import { firstValueFrom } from 'rxjs';
 
 import { environment } from '../../environments/environment';
+import { JobDraftService } from '../jobs/job-draft.service';
 import { logAuthError } from './auth-error-log';
 
 // Thrown when no API token can be got without the user signing in again.
@@ -32,6 +33,7 @@ const NEEDS_SIGN_IN_CODES: readonly string[] = [BrowserAuthErrorCodes.noAccountE
 export class AuthService {
   private readonly msal = inject(MsalService);
   private readonly location = inject(Location);
+  private readonly drafts = inject(JobDraftService);
   private readonly scopes = [environment.auth.apiScope];
 
   private readonly currentAccount = signal<AccountInfo | null>(null);
@@ -86,8 +88,13 @@ export class AuthService {
       });
   }
 
-  // Clears this tab's tokens and signs out at Entra, then comes back to the welcome page.
+  // Clears this tab's tokens and signs out at Entra, then comes back to the site.
+  // The screen switches to signed-out right away (the jobs list shows the samples again), and any
+  // unsaved form values are forgotten, before the browser leaves for the sign-out page.
   signOut(): void {
+    this.drafts.clear();
+    this.currentAccount.set(null);
+    this.sessionExpired.set(false);
     this.msal
       .logoutRedirect({ account: this.msal.instance.getActiveAccount() })
       .subscribe({

@@ -44,12 +44,15 @@ describe('App header', () => {
     expect(text(fixture.nativeElement, '.user-name')).toBe('Signed in');
   });
 
-  it('signed out: no user, no Sign out button, no jobs links', async () => {
+  it('signed out: shows the jobs links and a Sign in button, no user and no Sign out', async () => {
     const fixture = await render({ signedIn: false });
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('.user')).toBeNull();
+    expect(el.querySelector('.user-name')).toBeNull();
     expect(buttonNamed(el, 'Sign out')).toBeUndefined();
-    expect(el.querySelector('nav')).toBeNull();
+    expect(Array.from(el.querySelectorAll('nav a')).map(a => a.textContent?.trim())).toEqual(['Jobs', 'Add job']);
+
+    buttonNamed(el, 'Sign in')!.click();
+    expect(auth.signIn).toHaveBeenCalledWith('/');
   });
 
   it('session expired: asks the user to sign in again and returns to the current page', async () => {

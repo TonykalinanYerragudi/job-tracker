@@ -1,19 +1,26 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 
+import { AuthService } from '../auth/auth.service';
 import { JOB_STATUSES, Job, JobStatus } from '../models/job';
 import { describeError } from '../services/api-errors';
 import { JobsService } from '../services/jobs.service';
+import { SignInPromptComponent } from '../shared/sign-in-prompt';
+import { SAMPLE_JOBS } from './sample-jobs';
 
 type StatusFilter = JobStatus | 'All';
 
+// Signed out: shows made-up sample jobs (no API call) so visitors can try the app.
+// Signed in: shows only the user's real jobs from the API, never the samples.
 @Component({
   selector: 'app-job-list',
-  imports: [RouterLink],
+  imports: [RouterLink, SignInPromptComponent],
   templateUrl: './job-list.html'
 })
-export class JobListComponent implements OnInit {
+export class JobListComponent {
   private readonly jobsService = inject(JobsService);
+  protected readonly auth = inject(AuthService);
 
   protected readonly statuses = JOB_STATUSES;
 
@@ -22,6 +29,9 @@ export class JobListComponent implements OnInit {
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
   protected readonly filter = signal<StatusFilter>('All');
+  protected readonly isSample = computed(() => !this.auth.isSignedIn());
+  // Shown when a visitor tries to edit or delete a sample job.
+  protected readonly showSignInPrompt = signal(false);
 
   // computed() re-runs automatically when `jobs` or `filter` change. Nothing to keep in sync by hand.
   protected readonly visibleJobs = computed(() => {
@@ -29,15 +39,27 @@ export class JobListComponent implements OnInit {
     return status === 'All' ? this.jobs() : this.jobs().filter(job => job.status === status);
   });
 
-  ngOnInit(): void {
-    this.load();
+  private request?: Subscription;
+
+  constructor() {
+    // Runs now and again whenever sign-in state changes (e.g. sign-out clears the user's jobs at once).
+    effect(() => {
+      const signedIn = this.auth.isSignedIn();
+      untracked(() => (signedIn ? this.load() : this.showSamples()));
+    });
   }
 
   protected load(): void {
+    if (!this.auth.isSignedIn()) {
+      this.showSamples();
+      return;
+    }
+    this.request?.unsubscribe();
+    this.jobs.set([]); // never show another state's jobs while loading
     this.loading.set(true);
     this.error.set(null);
     // subscribe() starts the HTTP request. Nothing is sent until someone subscribes.
-    this.jobsService.list().subscribe({
+    this.request = this.jobsService.list().subscribe({
       next: jobs => {
         this.jobs.set(jobs);
         this.loading.set(false);
@@ -49,11 +71,32 @@ export class JobListComponent implements OnInit {
     });
   }
 
+  private showSamples(): void {
+    this.request?.unsubscribe(); // a late API answer must not replace the samples
+    this.jobs.set([...SAMPLE_JOBS]);
+    this.loading.set(false);
+    this.error.set(null);
+  }
+
   protected onFilterChange(event: Event): void {
     this.filter.set((event.target as HTMLSelectElement).value as StatusFilter);
   }
 
+  protected signIn(): void {
+    this.showSignInPrompt.set(false);
+    this.auth.signIn('/jobs');
+  }
+
+  // Edit on a sample job: ask the visitor to sign in instead.
+  protected editSample(): void {
+    this.showSignInPrompt.set(true);
+  }
+
   protected remove(job: Job): void {
+    if (this.isSample()) {
+      this.showSignInPrompt.set(true);
+      return;
+    }
     // Confirm before deleting. window.confirm is the simplest built-in dialog.
     if (!confirm(`Delete "${job.role}" at ${job.company}? This can't be undone.`)) {
       return;
