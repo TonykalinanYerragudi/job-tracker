@@ -406,3 +406,18 @@ td.actions .button {
     margin-top: 0.5rem;
   }
 }
+
+/* ---------- Welcome page ---------- */
+
+.welcome {
+  padding: 2.5rem 2rem;
+  text-align: center;
+}
+
+.welcome h1 {
+  margin-bottom: 0.5rem;
+}
+
+.welcome p {
+  margin: 0 0 1.5rem;
+}
