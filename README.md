@@ -1,10 +1,14 @@
 # Job Tracker
 
-A small web app for tracking job applications. For each application you store the company, role, status (Applied, Interviewing, Offer, Rejected, Withdrawn), date applied and notes. You can list, filter by status, add, edit and delete applications.
+A small web app for tracking job applications. For each application you store the company, role, status (Applied, Interviewing, Offer, Rejected, Withdrawn), date applied and notes.
+
+- **Look around first.** Without signing in you see a few made-up jobs, clearly marked "Sample data". You can open the Add job form and type. When you press Save, the app asks you to sign in and keeps what you typed.
+- **Sign in** with Google or an email code (a one-time passcode sent to your email), through Microsoft Entra External ID.
+- **Only your own jobs.** After sign-in you see, add, edit, filter and delete your own applications. Nobody else can see them.
 
 **Live app:** https://proud-sky-0e81ca800.4.azurestaticapps.net
 
-![Job Tracker jobs page: a table of job applications with company, role, a colored status badge and the date applied, a status filter, an "Add job" button, and Edit and Delete buttons on each row](docs/images/job-list.png)
+![Job Tracker before sign-in: the jobs page with a "Sample data" label, a banner saying "Sign in to track your own jobs", a Sign in button in the header, and a table of four made-up jobs with status badges and Edit and Delete buttons](docs/images/job-list.png)
 
 > The first request after a quiet period can take up to a minute. The API scales to zero and the database pauses when idle, so both have to wake up. The UI shows a loading message while it waits.
 
@@ -12,8 +16,9 @@ It is a learning project: an ASP.NET Core API and an Angular app, packaged with 
 
 **Tech stack**
 
-- **API:** ASP.NET Core 10 Web API, Entity Framework Core, xUnit tests
-- **UI:** Angular 21 (standalone components, signals, reactive forms), Vitest tests
+- **API:** ASP.NET Core 10 Web API, Entity Framework Core, JWT bearer authentication, xUnit tests
+- **UI:** Angular 21 (standalone components, signals, reactive forms), MSAL Angular for sign-in, Vitest tests
+- **Sign-in:** Microsoft Entra External ID, with Google as an extra sign-in option
 - **Database:** Azure SQL (SQL Server 2022 in a container locally)
 - **Containers:** Docker (multi-stage builds), Docker Compose, nginx for the UI
 - **Cloud:** Azure Container Apps, Container Registry, Static Web Apps, Azure SQL, Application Insights
@@ -22,9 +27,12 @@ It is a learning project: an ASP.NET Core API and an Angular app, packaged with 
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
   user([Browser])
   gha[GitHub Actions]
+  google[Google]
+
+  entra[Microsoft Entra External ID<br/>sign-in]
 
   subgraph azure["Azure (resource group rg-learning)"]
     swa[Static Web Apps<br/>Angular UI]
@@ -35,7 +43,10 @@ flowchart LR
   end
 
   user -- "loads the UI" --> swa
-  user -- "JSON over HTTPS" --> ca
+  user -- "signs in, gets tokens" --> entra
+  entra -- "Sign in with Google" --> google
+  user -- "JSON + access token" --> ca
+  ca -- "signing keys" --> entra
   ca -- "managed identity" --> sql
 
   gha -- "push image" --> acr
@@ -47,41 +58,65 @@ flowchart LR
   ca -. "requests, SQL calls, logs" .-> ai
 ```
 
-The browser loads the Angular app from Static Web Apps, then calls the API on Container Apps directly. The API only accepts browser calls from the UI's address (CORS). It reads and writes Azure SQL using its managed identity, so there is no database password. The browser and the API both send telemetry to Application Insights.
+The browser loads the Angular app from Static Web Apps. To sign in, it goes to Microsoft Entra External ID, which can hand off to Google. The browser then calls the API on Container Apps directly, with an access token. The API only accepts browser calls from the UI's address (CORS). It reads and writes Azure SQL with its managed identity, so there is no database password. The browser and the API both send telemetry to Application Insights.
 
-## How the hosting evolved
+## How sign-in works
 
-1. **Version 1:** the API ran on Azure App Service. GitHub Actions built the .NET code and deployed it as a zip package.
-2. **Version 2 (now):** the same API runs as a Docker container on Azure Container Apps. GitHub Actions builds an image, pushes it to Azure Container Registry, and Container Apps runs it.
+1. **Sign in.** The UI uses MSAL (Microsoft Authentication Library). It sends the browser to the Entra External ID sign-in page, where you choose Google or an email code. MSAL uses the authorization code flow with PKCE. PKCE means the browser app needs no client secret.
+2. **Tokens.** Entra sends the browser back to the site with a one-time code. MSAL swaps it for tokens and keeps them in `sessionStorage`, so they last only as long as the browser tab.
+3. **Calls to the API.** Before each call to the API, MSAL gives the UI an access token (renewing it quietly when needed). The UI sends it as `Authorization: Bearer <token>`, and only to the API. If the token can't be renewed, the UI asks you to sign in again.
+4. **The API checks the token:** the signature (with the tenant's public keys), the issuer, the audience (the API's client ID), the expiry, and the `Jobs.ReadWrite` scope.
+5. **First request.** On your first request the API creates your row in `Users`. It uses the token's `oid` claim (your permanent ID in the tenant), plus your name and email if the token has them. A unique index makes two first requests at the same moment safe.
+6. **Only your jobs.** Every read, update and delete is filtered by your `UserId`. The owner of a new job always comes from the token, never from the request.
 
-**Why I moved:** to learn containers, to run the same container (built from one Dockerfile) on my Mac and in Azure, and to get revisions and scale to zero.
+## Data model
 
-**How I moved safely:** both versions ran side by side on the same database. I tested the new API first, then changed the UI's API URL. App Service stays as a backup, so switching back is a one-line change.
+```mermaid
+erDiagram
+  Users ||--o{ Jobs : "owns"
+  Users {
+    int Id PK
+    string ExternalId UK "token oid claim"
+    string Email "optional"
+    string DisplayName "optional"
+    datetime CreatedAt "UTC"
+  }
+  Jobs {
+    int Id PK
+    int UserId FK
+    string Company
+    string Role
+    string Status "stored as text"
+    date AppliedOn
+    string Notes "optional"
+    datetime CreatedAt "UTC"
+    datetime UpdatedAt "UTC"
+  }
+```
 
-| | App Service (version 1) | Container Apps (version 2) |
-|---|---|---|
-| What gets deployed | The published .NET app, as a zip package | A Docker image from Container Registry, tagged with the commit SHA |
-| How it scales here | Free plan (F1): one instance, never scales to zero. The free plan unloads the app when idle, so the first request is slow too. Paid plans scale out and can stay always on. | On HTTP traffic, from 0 to 1 copy. Scales to zero when idle, then wakes on the next request. |
-| How to roll back | Re-run the workflow for an older commit, or revert on `main`. Paid plans add deployment slots for an instant swap back. | Point the app at an older image tag. Each change creates a new revision. |
-| When I'd choose it | One web app or API, deployed as code with no Dockerfile. It has built-in extras such as deployment slots, sign-in and custom domains. | The app is already a container, I want the same image everywhere, scale to zero, or several services together. |
+Each job belongs to one user through `Jobs.UserId`, which has an index. Deleting a user deletes their jobs.
 
-## Azure services
+## Security
 
-All resources are in the resource group `rg-learning`.
+- **No token, no data.** Every `/api/jobs` endpoint returns **401** without a valid token, and **403** without the `Jobs.ReadWrite` scope. `/health` stays open for the health checks. Tests: `No_token_returns_401` and `Token_without_the_scope_returns_403` in `tests/JobTracker.Api.Tests/AuthorizationTests.cs`.
+- **Other people's jobs look missing.** Reading, editing or deleting another user's job returns **404**, so you can't even tell it exists. Tests: `User_B_cannot_list_read_edit_or_delete_user_As_job`, `Each_user_lists_only_their_own_jobs` and `A_userId_in_the_request_body_is_ignored`.
+- **No passwords at all for users.** You sign in with Google or an email code, and Entra External ID checks who you are. The app stores no passwords: the `Users` table has no password column.
+- **No passwords for Azure access:**
+  - **The API to Azure SQL:** the API signs in with its managed identity (`Authentication=Active Directory Managed Identity`). Its connection string has no password.
+  - **GitHub Actions to Azure:** signs in with OIDC. GitHub gives each run a short-lived token. The managed identity it maps to has one federated credential, which trusts only this repository's `main` branch. That identity has three roles, each on as little as possible:
+    - **AcrPush** on the registry: push images.
+    - **Container Apps Contributor** on `rg-learning`: update the Container App.
+    - **Website Contributor** on the App Service app only: deploy the stopped backup.
+  - **The API's image:** the Container App pulls it with its own user-assigned managed identity, which has only **AcrPull** on the registry. No registry password is used, and the registry's admin user is turned off.
+- **No personal data in telemetry.** The UI never sends tokens, names or emails to Application Insights, and it removes sign-in values from URLs before sending.
 
-| Service | What it does here |
-|---|---|
-| Static Web Apps (Free) | Hosts the Angular UI. Sends every route to `index.html`, so refreshing a page works. |
-| Container Apps (Consumption) | Runs the API container. Scales to zero when idle, so it costs nothing while unused. |
-| Container Registry | Stores the API images, one tag per commit. |
-| Azure SQL Database (serverless, free offer) | Stores the job applications. Pauses after 60 minutes without use. |
-| Application Insights + Log Analytics | Collects requests, SQL calls, logs and errors from the API, and page views and failed calls from the browser. |
-| Managed identities (Microsoft Entra ID) | Let GitHub Actions and the API sign in to Azure services without passwords. |
-| App Service (F1) | Temporary backup host for the API (version 1). Will be removed. |
+Two exceptions use stored secrets: the UI deploy uses a Static Web Apps deployment token (a GitHub secret), and local Docker Compose uses a SQL Server password in your own git-ignored `.env` file.
 
 ## Run it locally with Docker Compose
 
 You need Docker Desktop. `compose.yaml` starts three containers: SQL Server, the API and the UI.
+
+> **Warning:** on my Mac, `dotnet run` and `dotnet ef` use the connection string in `dotnet user-secrets`, which points at the **live Azure SQL database**. To try changes, use Docker Compose. Run `dotnet ef database update` only when you mean to change the live database.
 
 1. Create your `.env` file and set a password. `.env` is git-ignored.
 
@@ -116,6 +151,10 @@ You need Docker Desktop. `compose.yaml` starts three containers: SQL Server, the
    docker compose down -v     # also delete the database volume (start fresh)
    ```
 
+**Signing in locally works.** The local app uses the real Entra External ID tenant. `http://localhost:4200` is registered as a redirect URI of the UI's app registration (platform "Single-page application"), so sign-in comes back to the local UI. You need an internet connection, because the sign-in page and the token checks are online. If you have no account yet, choose "Create one" on the sign-in page.
+
+Your local jobs go into the SQL Server container, not Azure. The API's sign-in settings are in `compose.yaml` and `api/appsettings.json`.
+
 On Apple silicon Macs, SQL Server runs through emulation (it has no ARM image), so it starts slowly.
 
 ### Tests
@@ -126,6 +165,8 @@ cd web && npm test -- --watch=false                      # UI tests (Vitest)
 cd web && npm run build -- --configuration production   # production build
 ```
 
+The API tests use a test sign-in handler instead of real tokens.
+
 ## How deployment works
 
 Every workflow runs on a push to `main`, and only when its files change.
@@ -134,7 +175,7 @@ Every workflow runs on a push to `main`, and only when its files change.
 |---|---|---|
 | `api-container.yml` | `api/**`, the workflow file. Or by hand. | Tests, builds the image, deploys it to Container Apps. |
 | `azure-static-web-apps-*.yml` | `web/**`, the workflow file. Also on pull requests. | Builds the Angular app and deploys it. A pull request gets its own preview site. |
-| `api.yml` | `api/**`, `tests/**`, the workflow file. Or by hand. | Tests and deploys the API to the App Service backup. |
+| `api.yml` | `api/**`, `tests/**`, the workflow file. Or by hand. | Tests and deploys the API to the App Service backup, which is stopped (see Hosting). |
 
 The API container workflow, step by step:
 
@@ -153,26 +194,47 @@ az containerapp update -g rg-learning -n <container-app> \
 
 Or revert the bad commit on `main`. The workflow then builds and deploys the reverted code.
 
-**Database migrations in Azure are manual.** After a model change, run `dotnet ef database update` from `api/` against the Azure database.
+**Database migrations in Azure are manual.** No workflow runs them. After a model change, run `dotnet ef database update` from `api/` against the Azure database. Merging deploys the API at once, so plan each change so that the API running at every moment works with the database at that moment (see What I learned).
 
-## Security
+## Hosting
 
-**No stored passwords for Azure access.**
+1. **Version 1:** the API ran on Azure App Service. GitHub Actions built the .NET code and deployed it as a zip package.
+2. **Version 2 (now):** the same API runs as a Docker container on Azure Container Apps. GitHub Actions builds an image, pushes it to Azure Container Registry, and Container Apps runs it.
 
-- **GitHub Actions to Azure:** GitHub Actions signs in with OIDC. GitHub gives each run a short-lived token, and Azure trusts it only for this repository's `main` branch. The token maps to a managed identity with three roles:
-  - push images to the registry (AcrPush)
-  - update Container Apps in `rg-learning` (Container Apps Contributor)
-  - deploy the App Service backup (Website Contributor)
-- **The API on Container Apps:** has its own managed identity. It uses it to pull its image from the registry (AcrPull) and to sign in to Azure SQL (Microsoft Entra authentication).
-- **The App Service backup:** signs in to Azure SQL with its own system-assigned identity.
+**Why I moved:** to learn containers, to run the same container (built from one Dockerfile) on my Mac and in Azure, and to get revisions and scale to zero.
 
-The registry's admin user is turned off. The only password is the local SQL Server password in your own `.env` file, which is git-ignored.
+**How I moved safely:** both versions ran side by side on the same database. I tested the new API first, then changed the UI's API URL.
 
-One exception: the UI deploy uses a Static Web Apps deployment token, stored as a GitHub secret.
+**Today:** the App Service app is **stopped** (on the free F1 plan), and the UI doesn't call it. `api.yml` still exists and still deploys to it.
+
+| | App Service (version 1) | Container Apps (version 2) |
+|---|---|---|
+| What gets deployed | The published .NET app, as a zip package | A Docker image from Container Registry, tagged with the commit SHA |
+| How it scales here | Free plan (F1): one instance, never scales to zero. The free plan unloads the app when idle, so the first request is slow too. Paid plans scale out and can stay always on. | On HTTP traffic, from 0 to 1 copy. Scales to zero when idle, then wakes on the next request. |
+| How to roll back | Re-run the workflow for an older commit, or revert on `main`. Paid plans add deployment slots for an instant swap back. | Point the app at an older image tag. Each change creates a new revision. |
+| When I'd choose it | One web app or API, deployed as code with no Dockerfile. It has built-in extras such as deployment slots, sign-in and custom domains. | The app is already a container, I want the same image everywhere, scale to zero, or several services together. |
+
+## Azure services
+
+All resources are in the resource group `rg-learning`.
+
+| Service | What it does here |
+|---|---|
+| Static Web Apps (Free) | Hosts the Angular UI. Sends every route to `index.html`, so refreshing a page and coming back from sign-in work. |
+| Container Apps (Consumption) | Runs the API container. Scales to zero when idle, so it costs nothing while unused. |
+| Container Registry | Stores the API images, one tag per commit. |
+| Azure SQL Database (serverless, free offer) | Stores users and their job applications. Pauses after 60 minutes without use. |
+| Application Insights + Log Analytics | Collects requests, SQL calls, logs and errors from the API, and page views and failed calls from the browser. |
+| Microsoft Entra External ID | Signs users in (Google or an email code). It is a separate tenant, linked to `rg-learning`. The UI and the API each have an app registration in it. |
+| Managed identities (Microsoft Entra ID) | Let GitHub Actions and the API sign in to Azure services without passwords. |
+| App Service (F1) | Version 1 host for the API. Stopped. |
 
 ## Known gaps
 
-- **No user sign-in yet**, so use sample data only.
+- **OpenAPI and Scalar are public** in every environment (`/openapi/v1.json`, `/scalar/v1`). They describe the API but return no data without a token.
+- **Azure SQL still accepts SQL logins.** The API uses its managed identity, but "Microsoft Entra-only authentication" is not turned on for the server.
+- **Migrations are run by hand** from a developer machine.
+- **`api.yml` still deploys** to the stopped App Service.
 
 ## What I learned
 
@@ -182,12 +244,14 @@ One exception: the UI deploy uses a Static Web Apps deployment token, stored as 
 - **Least privilege:** giving each identity only the roles it needs.
 - **Cold starts:** a serverless database and scale-to-zero hosting are cheap, but slow to wake, so the health check retries and the UI shows a loading message.
 - **Health probes:** the container was running, but Azure never marked the new revision ready. The probes checked port 80, while the API listens on 8080. Changing all three probes to 8080 fixed it.
+- **MSAL's `endpoints_resolution_error`:** sign-in failed before the browser even left the site, with only "Sign-in failed". MSAL v5 checks the `issuer` in the tenant's metadata against the configured authority. The metadata says `https://<tenant-id>.ciamlogin.com/<tenant-id>/v2.0`, but the authority was `https://<tenant>.ciamlogin.com/` with no tenant ID, so the check failed (`issuer_validation_failed`, which MSAL reports as `endpoints_resolution_error`). Adding the tenant ID, `https://<tenant>.ciamlogin.com/<tenant-id>/`, fixed it. See [MSAL issue #8592](https://github.com/AzureAD/microsoft-authentication-library-for-js/issues/8592). Logging MSAL's error codes in development builds is what showed the real cause.
+- **Adding a required column without downtime:** I added the required `Jobs.UserId` in one step. That left no safe order: the new API needs the new column, and the old API can't save jobs once the column is required. Merging deployed the new API first, so signed-in calls to `/api/jobs` returned 500 until I ran the migration (`/health` still passed). The migration also had to delete the old jobs, because they had no owner. **What I would do next time:** add `UserId` as optional, deploy the new API, fill in or remove the old rows, and only then make `UserId` required.
 
 ## Next steps
 
 - **Kubernetes (AKS):** run the same containers on Kubernetes, to learn deployments, services and ingress.
-- **Entra ID sign-in:** add user login to the UI, and require a valid token on the API.
 - **Bicep:** describe all the Azure resources as code, so the whole setup can be recreated with one command.
+- **Clean up version 1:** remove the App Service app and `api.yml`.
 
 ## License
 
