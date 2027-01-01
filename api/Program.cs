@@ -111,10 +111,11 @@ builder.Services.AddHealthChecks()
 var app = builder.Build();
 
 // Say which database this run uses (the name only, never the connection string), so a run against
-// the live database is easy to spot in the console.
+// the live database is easy to spot in the console: Information for local, Warning for live.
 if (app.Environment.IsDevelopment())
 {
-    app.Logger.LogWarning("Database: ConnectionStrings:{ConnectionName} ({DatabaseTarget})",
+    app.Logger.Log(database.IsLive ? LogLevel.Warning : LogLevel.Information,
+        "Database: ConnectionStrings:{ConnectionName} ({DatabaseTarget})",
         database.Name, database.IsLive ? "LIVE database" : "local database");
 }
 
