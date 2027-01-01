@@ -17,13 +17,13 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNEC
     builder.Services.AddOpenTelemetry().UseAzureMonitor();
 }
 
-// Read the connection string named "Default" from appsettings (or user-secrets / env vars).
-var connectionString = builder.Configuration.GetConnectionString("Default")
-    ?? throw new InvalidOperationException("Missing connection string 'Default'.");
+// Pick the connection string. Azure: "Default". Development (dotnet run, dotnet ef, Compose): "Local", the
+// SQL Server container, unless Database:UseLive=true asks for the live database. See DatabaseConnection.cs.
+var database = DatabaseConnection.Resolve(builder.Configuration, builder.Environment.IsDevelopment());
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     // Provider call: Azure SQL (SQL Server engine). Auth details live in the connection string.
-    options.UseSqlServer(connectionString));
+    options.UseSqlServer(database.ConnectionString));
 
 // Browser origins allowed to call the API, from config (AllowedOrigins).
 // Dev: http://localhost:4200 (appsettings.Development.json). Production: add the Static Web Apps URL in App Service settings.
@@ -110,6 +110,15 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
+// Say which database this run uses (the name only, never the connection string), so a run against
+// the live database is easy to spot in the console: Information for local, Warning for live.
+if (app.Environment.IsDevelopment())
+{
+    app.Logger.Log(database.IsLive ? LogLevel.Warning : LogLevel.Information,
+        "Database: ConnectionStrings:{ConnectionName} ({DatabaseTarget})",
+        database.Name, database.IsLive ? "LIVE database" : "local database");
+}
+
 // Scalar and the OpenAPI document are on in every environment for now.
 // TODO: restrict to Development before real users arrive (see README "Known gaps").
 app.MapOpenApi().AllowAnonymous();            // serves /openapi/v1.json
@@ -130,10 +139,10 @@ app.UseAuthorization();   // applies [Authorize] policies and the fallback polic
 app.MapControllers();
 
 // Local Docker Compose only: create or update the tables from the EF Core migrations at startup.
-// Runs only in Development AND when Database:MigrateOnStartup is true (set in compose.yaml).
-// The flag matters because `dotnet run` in Development points at Azure SQL too, and must not migrate it.
-// Azure App Service sets neither, so nothing changes there.
-if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+// Runs only in Development, when Database:MigrateOnStartup is true (set in compose.yaml), and never
+// against the live database (Database:UseLive). Azure sets neither flag, so nothing changes there.
+if (app.Environment.IsDevelopment() && !database.IsLive
+    && builder.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
 {
     using var scope = app.Services.CreateScope();
     scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();

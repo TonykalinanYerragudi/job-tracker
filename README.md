@@ -116,8 +116,6 @@ Two exceptions use stored secrets: the UI deploy uses a Static Web Apps deployme
 
 You need Docker Desktop. `compose.yaml` starts three containers: SQL Server, the API and the UI.
 
-> **Warning:** on my Mac, `dotnet run` and `dotnet ef` use the connection string in `dotnet user-secrets`, which points at the **live Azure SQL database**. To try changes, use Docker Compose. Run `dotnet ef database update` only when you mean to change the live database.
-
 1. Create your `.env` file and set a password. `.env` is git-ignored.
 
    ```sh
@@ -142,7 +140,7 @@ You need Docker Desktop. `compose.yaml` starts three containers: SQL Server, the
    |---|---|---|
    | UI | http://localhost:4200 | Angular app served by nginx |
    | API | http://localhost:5050 | Try `/health`, `/health/live` and `/scalar/v1` |
-   | Database | no address | Only the API container can reach it |
+   | Database | `127.0.0.1,1433` | Only from your Mac (used by `dotnet run`, see below) |
 
 4. Stop it:
 
@@ -156,6 +154,42 @@ You need Docker Desktop. `compose.yaml` starts three containers: SQL Server, the
 Your local jobs go into the SQL Server container, not Azure. The API's sign-in settings are in `compose.yaml` and `api/appsettings.json`.
 
 On Apple silicon Macs, SQL Server runs through emulation (it has no ARM image), so it starts slowly.
+
+### Run the API with `dotnet run`
+
+`dotnet run` and `dotnet ef` also use the SQL Server container by default. In Development the API reads `ConnectionStrings:Local`, never the live database's `ConnectionStrings:Default`, unless you ask for it (see below). If `ConnectionStrings:Local` is missing, the API stops at startup instead of falling back to the live database. The rules are in `api/Data/DatabaseConnection.cs`.
+
+1. Start only the database (with `.env` set up as above):
+
+   ```sh
+   docker compose up -d db
+   ```
+
+2. Once, save the local connection string in user-secrets. Use the same password as `SA_PASSWORD` in `.env`:
+
+   ```sh
+   cd api
+   dotnet user-secrets set ConnectionStrings:Local "Server=127.0.0.1,1433;Database=JobTracker;User Id=sa;Password=<SA_PASSWORD>;Encrypt=True;TrustServerCertificate=True;"
+   ```
+
+3. Create the tables, then run the API:
+
+   ```sh
+   dotnet tool restore
+   dotnet ef database update          # the SQL Server container
+   dotnet run --launch-profile http   # http://localhost:5297
+   ```
+
+At startup the API logs which connection string it uses (the name, never the value).
+
+**Using the live database on purpose.** Add `--Database:UseLive=true` after `--`. Then `ConnectionStrings:Default` is used, and the startup log says `LIVE database`:
+
+```sh
+dotnet run --launch-profile http -- --Database:UseLive=true
+dotnet ef database update -- --Database:UseLive=true
+```
+
+`Database:MigrateOnStartup` never runs against the live database.
 
 ### Tests
 
@@ -194,7 +228,7 @@ az containerapp update -g rg-learning -n <container-app> \
 
 Or revert the bad commit on `main`. The workflow then builds and deploys the reverted code.
 
-**Database migrations in Azure are manual.** No workflow runs them. After a model change, run `dotnet ef database update` from `api/` against the Azure database. Merging deploys the API at once, so plan each change so that the API running at every moment works with the database at that moment (see What I learned).
+**Database migrations in Azure are manual.** No workflow runs them. After a model change, run `dotnet ef database update -- --Database:UseLive=true` from `api/` (without the flag it updates the local container). Merging deploys the API at once, so plan each change so that the API running at every moment works with the database at that moment (see What I learned).
 
 ## Hosting
 

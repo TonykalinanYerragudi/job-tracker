@@ -22,7 +22,10 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
-    # No "ports:" here on purpose. Only containers in this compose file can reach the database.
+    # Published on 127.0.0.1 only: `dotnet run` and `dotnet ef` on your Mac can reach it (ConnectionStrings:Local,
+    # see README), but other machines on your network cannot.
+    ports:
+      - "127.0.0.1:1433:1433"
 
   # The ASP.NET API. Built from api/Dockerfile.
   api:
@@ -32,7 +35,8 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development                  # loads appsettings.Development.json (allows localhost:4200)
       # Server "db" is this compose service. Username and password are SQL login "sa".
-      ConnectionStrings__Default: "Server=db,1433;Database=JobTracker;User Id=sa;Password=${SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;"
+      # "Local" because the API runs in Development (see api/Data/DatabaseConnection.cs).
+      ConnectionStrings__Local: "Server=db,1433;Database=JobTracker;User Id=sa;Password=${SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;"
       Database__MigrateOnStartup: "true"                   # create the tables at startup (see Program.cs)
       # Sign-in with Microsoft Entra External ID: identifiers, not secrets (the API only checks tokens).
       # The same values are in api/appsettings.json; set here so it is clear what the container uses.
